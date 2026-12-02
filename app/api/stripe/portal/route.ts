@@ -13,10 +13,15 @@ export async function POST(request: NextRequest) {
     return NextResponse.redirect(new URL("/login", request.url), 303);
   }
 
+  // Tri + limit(1) : un compte reabonne possede plusieurs lignes (cf. migration 0011,
+  // unique sur stripe_subscription_id seulement) -- sans cela maybeSingle() echoue et
+  // le bouton "Gerer ma facturation" renvoie silencieusement vers l'onboarding.
   const { data: subscription } = await supabase
     .from("subscriptions")
     .select("stripe_customer_id")
     .eq("profile_id", user.id)
+    .order("created_at", { ascending: false })
+    .limit(1)
     .maybeSingle();
 
   if (!subscription) {

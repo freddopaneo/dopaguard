@@ -74,6 +74,7 @@ export function ProspectsTable({ prospects }: { prospects: ProspectRow[] }) {
               <th className="px-4 py-3">Email</th>
               <th className="px-4 py-3">Site web</th>
               <th className="px-4 py-3">Écarts</th>
+              <th className="px-4 py-3">Inconnu</th>
               <th className="px-4 py-3">État</th>
               <th className="px-4 py-3">Rapport</th>
             </tr>
@@ -113,6 +114,15 @@ export function ProspectsTable({ prospects }: { prospects: ProspectRow[] }) {
                   )}
                 </td>
                 <td className="px-4 py-3">
+                  {prospect.unknownCount === null ? (
+                    <span className="text-white/30">—</span>
+                  ) : prospect.unknownCount === 0 ? (
+                    <span className="text-white/50">Aucun</span>
+                  ) : (
+                    <span className="font-medium text-dopaguard-teal">{prospect.unknownCount}</span>
+                  )}
+                </td>
+                <td className="px-4 py-3">
                   {prospect.isCustomer ? (
                     <span className="whitespace-nowrap rounded-full bg-dopaguard-lime/15 px-2.5 py-1 text-xs font-semibold text-dopaguard-lime">
                       Client
@@ -141,7 +151,7 @@ export function ProspectsTable({ prospects }: { prospects: ProspectRow[] }) {
             ))}
             {visible.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-4 py-8 text-center text-white/40">
+                <td colSpan={8} className="px-4 py-8 text-center text-white/40">
                   {onlyNonCustomers ? "Tous les prospects sont clients." : "Aucun scan gratuit pour l'instant."}
                 </td>
               </tr>
