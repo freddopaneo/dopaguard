@@ -15,16 +15,30 @@ export async function GET(request: NextRequest) {
         data: { user },
       } = await supabase.auth.getUser();
 
+      // Sans ce garde, un getUser() qui ne renvoie rien malgre un verifyOtp reussi
+      // levait un TypeError et affichait une page d'erreur brute au lieu du repli.
+      if (!user) {
+        return NextResponse.redirect(new URL("/login?erreur=lien_invalide", request.url));
+      }
+
       const [{ data: brand }, { data: subscription }, { data: profile }] = await Promise.all([
         supabase
           .from("brands")
           .select("onboarding_completed_at")
-          .eq("owner_id", user!.id)
+          .eq("owner_id", user.id)
           .order("created_at", { ascending: false })
           .limit(1)
           .maybeSingle(),
-        supabase.from("subscriptions").select("plan").eq("profile_id", user!.id).maybeSingle(),
-        supabase.from("profiles").select("role").eq("id", user!.id).maybeSingle(),
+        // Tri + limit(1) : plusieurs lignes possibles apres un reabonnement
+        // (subscriptions n'est unique que sur stripe_subscription_id, migration 0011).
+        supabase
+          .from("subscriptions")
+          .select("plan")
+          .eq("profile_id", user.id)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+        supabase.from("profiles").select("role").eq("id", user.id).maybeSingle(),
       ]);
 
       // Un compte admin est renvoye vers son espace plutot que vers le parcours

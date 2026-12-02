@@ -43,11 +43,19 @@ export async function POST(request: NextRequest) {
 
   try {
     const admin = createAdminClient();
-    const { data: subscription } = await admin
+    // Un compte peut avoir PLUSIEURS lignes d'abonnement : subscriptions n'est unique
+    // que sur stripe_subscription_id (migration 0011), et le webhook fait son upsert
+    // sur cette cle -- un client qui resilie puis se reabonne cree donc une 2e ligne.
+    // Sans le tri + limit(1), maybeSingle() leve une erreur, le plan retombe a null et
+    // un client Pro/Agence se retrouve scanne comme un Essentiel (3 IA au lieu de 5).
+    const { data: subscription, error: subscriptionError } = await admin
       .from("subscriptions")
       .select("plan, brand_id")
       .eq("profile_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(1)
       .maybeSingle();
+    if (subscriptionError) throw subscriptionError;
 
     const { count: brandCount } = await admin
       .from("brands")

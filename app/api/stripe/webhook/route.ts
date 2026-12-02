@@ -166,6 +166,14 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await logError(supabase, message, { eventType: event.type, eventId: event.id });
+
+    // Un 200 disait a Stripe "evenement traite" et l'empechait de rejouer : un client
+    // ayant paye pouvait rester sans compte, sans abonnement et sans lien de connexion,
+    // recuperable seulement a la main en lisant error_logs. On renvoie donc 500 pour
+    // declencher les relances de Stripe. Sans risque de doublon : la creation de compte
+    // reutilise un utilisateur existant et l'ecriture d'abonnement est un upsert sur
+    // stripe_subscription_id.
+    return NextResponse.json({ error: "Traitement de l'évènement en échec." }, { status: 500 });
   }
 
   return NextResponse.json({ received: true });

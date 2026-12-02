@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { ABSENCE_FLAG } from "@/lib/scan/score";
 
 export interface ProspectRow {
   id: string;
@@ -8,8 +9,13 @@ export interface ProspectRow {
   status: string;
   /** Le scan a-t-il produit un rapport consultable ? */
   hasReport: boolean;
-  /** Nombre d'ecarts detectes par le juge, null si aucun rapport. */
+  /** Anomalies reelles uniquement (sentiment, concurrent, information datee),
+   *  null si aucun rapport. */
   flaggedCount: number | null;
+  /** Reponses ou l'IA a declare ne pas connaitre l'entreprise -- compte a part :
+   *  un prospect invisible n'est pas un prospect mal cite, et les deux n'appellent
+   *  pas le meme argumentaire commercial. */
+  unknownCount: number | null;
   /** Deduit en croisant l'email avec les abonnes -- la colonne free_scans.converted
    *  existe en base mais n'est renseignee par aucun code, on ne s'y fie pas. */
   isCustomer: boolean;
@@ -17,13 +23,22 @@ export interface ProspectRow {
 }
 
 interface ScanResponse {
-  flags?: unknown[];
+  flags?: { type?: string }[];
 }
 
-function countFlags(results: unknown): number | null {
+function countFlags(results: unknown): { anomalies: number; unknown: number } | null {
   const responses = (results as { responses?: ScanResponse[] } | null)?.responses;
   if (!Array.isArray(responses)) return null;
-  return responses.reduce((total, response) => total + (response.flags?.length ?? 0), 0);
+
+  let anomalies = 0;
+  let unknown = 0;
+  for (const response of responses) {
+    for (const flag of response.flags ?? []) {
+      if (flag.type === ABSENCE_FLAG) unknown++;
+      else anomalies++;
+    }
+  }
+  return { anomalies, unknown };
 }
 
 export interface ProspectsResult {
@@ -69,7 +84,7 @@ export async function getProspects(): Promise<ProspectsResult> {
 
   const prospects = (scansResult.data ?? []).map((row: Record<string, unknown>) => {
     const email = row.email as string;
-    const flaggedCount = countFlags(row.results);
+    const counts = countFlags(row.results);
 
     return {
       id: row.id as string,
@@ -77,8 +92,9 @@ export async function getProspects(): Promise<ProspectsResult> {
       brandName: row.brand_name as string,
       website: (row.website as string | null) ?? null,
       status: row.status as string,
-      hasReport: flaggedCount !== null,
-      flaggedCount,
+      hasReport: counts !== null,
+      flaggedCount: counts?.anomalies ?? null,
+      unknownCount: counts?.unknown ?? null,
       isCustomer: customerEmails.has(email.toLowerCase()),
       createdAt: row.created_at as string,
     };

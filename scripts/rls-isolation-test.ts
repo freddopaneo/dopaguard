@@ -171,6 +171,94 @@ async function main() {
       logoBlocked,
       logoLeakError ? `bloqué : ${logoLeakError.message}` : `logo_url après tentative : ${agencyAAfter?.logo_url}`
     );
+    console.log("\n--- Tests d'escalade par INSERTION (A cree une ligne privilegiee au lieu de modifier) ---");
+
+    // Les migrations 0020/0021/0026 ont ferme les ecritures clientes trop larges,
+    // mais uniquement sur UPDATE. L'insertion n'a jamais ete restreinte, alors que
+    // la route d'onboarding insere la marque avec le client de SESSION (et non
+    // service_role) en fixant status/plan/agency_id -- donc `authenticated` possede
+    // bien le droit d'ecrire ces colonnes en insertion. Ces tests verifient si la
+    // meme escalade est rejouable en creant une ligne.
+
+    const { error: brandInsertError } = await clientA.from("brands").insert({
+      owner_id: uidA,
+      name: "Marque pirate (test escalade)",
+      status: "active",
+      plan: "agence",
+      onboarding_completed_at: new Date().toISOString(),
+    });
+    const { data: pirateBrands } = await admin
+      .from("brands")
+      .select("id, plan, status")
+      .eq("owner_id", uidA)
+      .eq("plan", "agence");
+    record(
+      "Anti-escalade — un client ne peut pas CREER une marque en plan agence / statut actif",
+      (pirateBrands?.length ?? 0) === 0,
+      brandInsertError
+        ? `bloque : ${brandInsertError.message}`
+        : `${pirateBrands?.length ?? 0} marque(s) agence creee(s) sans paiement`
+    );
+
+    const { error: agencyInsertError } = await clientA.from("agencies").insert({
+      owner_id: uidA,
+      name: "Agence pirate (test escalade)",
+      logo_url: "agence-b-secrete/logo.png",
+    });
+    const { data: pirateAgencies } = await admin
+      .from("agencies")
+      .select("id")
+      .eq("owner_id", uidA)
+      .eq("logo_url", "agence-b-secrete/logo.png");
+    record(
+      "Anti-fuite — un client ne peut pas CREER une agence pointant vers le logo prive d'une autre",
+      (pirateAgencies?.length ?? 0) === 0,
+      agencyInsertError
+        ? `bloque : ${agencyInsertError.message}`
+        : `${pirateAgencies?.length ?? 0} agence(s) creee(s) avec le chemin de B`
+    );
+
+    // Marque supplementaire de B SANS fiche de verite ni prompt : cible libre pour
+    // les tentatives de rattachement ci-dessous (brand_id est unique sur truth_sheets).
+    const { data: brandB2 } = await admin
+      .from("brands")
+      .insert({ owner_id: uidB, name: "Marque B2 (cible test)", status: "active", plan: "pro" })
+      .select("id")
+      .single();
+
+    await admin.from("truth_sheets").insert({ brand_id: brandA!.id, offering: "Donnees de A" });
+    const { error: sheetRepointError } = await clientA
+      .from("truth_sheets")
+      .update({ brand_id: brandB2!.id, offering: "Injecte par A" })
+      .eq("brand_id", brandA!.id);
+    const { data: hijackedSheet } = await admin
+      .from("truth_sheets")
+      .select("brand_id")
+      .eq("brand_id", brandB2!.id);
+    record(
+      "Anti-detournement — un client ne peut pas rattacher sa fiche de verite a la marque d'un autre",
+      (hijackedSheet?.length ?? 0) === 0,
+      sheetRepointError
+        ? `bloque : ${sheetRepointError.message}`
+        : "la fiche de verite de A a ete rattachee a une marque de B"
+    );
+
+    await admin.from("brand_prompts").insert({ brand_id: brandA!.id, prompt_template_id: promptTemplate!.id });
+    const { error: promptRepointError } = await clientA
+      .from("brand_prompts")
+      .update({ brand_id: brandB2!.id })
+      .eq("brand_id", brandA!.id);
+    const { data: hijackedPrompt } = await admin
+      .from("brand_prompts")
+      .select("id")
+      .eq("brand_id", brandB2!.id);
+    record(
+      "Anti-detournement — un client ne peut pas ajouter un prompt au perimetre scanne d'un autre",
+      (hijackedPrompt?.length ?? 0) === 0,
+      promptRepointError
+        ? `bloque : ${promptRepointError.message}`
+        : "un prompt de A a ete rattache a une marque de B (cout IA impute a la victime)"
+    );
   } finally {
     console.log("\nNettoyage des comptes de test jetables...");
     await admin.auth.admin.deleteUser(uidA);
